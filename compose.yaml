@@ -1,0 +1,37 @@
+services:
+  nova:
+    build: .
+    restart: unless-stopped
+    environment:
+      NOVA_DB_PATH: /data/nova.sqlite3
+      NOVA_COOKIE_SECURE: "true"
+      NOVA_TIMEZONE: Asia/Karachi
+      NOVA_AGENT_ENABLED: "true"
+      NOVA_ALLOWED_HOSTS: "${NOVA_DOMAIN:?Set NOVA_DOMAIN in .env},localhost,127.0.0.1"
+    volumes:
+      - nova_data:/data
+    expose:
+      - "8000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      nova:
+        condition: service_healthy
+    environment:
+      NOVA_DOMAIN: "${NOVA_DOMAIN:?Set NOVA_DOMAIN in .env}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  nova_data:
+  caddy_data:
+  caddy_config:

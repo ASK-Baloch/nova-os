@@ -1,0 +1,4 @@
+{$NOVA_DOMAIN} {
+    encode gzip zstd
+    reverse_proxy nova:8000
+}
