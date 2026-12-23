@@ -59,13 +59,28 @@ Store encrypted backups off-server under restricted access. Test restoration in 
 ## Operations monitoring
 The running app creates persisted review snapshots for each department and the company at 09:00, 14:00 and 18:00 Asia/Karachi on Monday–Friday. The scheduler runs every minute and uses unique scope/slot keys to avoid duplicate scheduled reports. If offline, it catches up the latest eligible slot on the current workday, not every missed historical slot. Leadership can run a report on demand. Reports identify overdue work, blocked tasks, due dates in the next two days and missing daily check-ins.
 
-This MVP uses deterministic rules; there is **no language model, email/WhatsApp notification connector, GitHub automation, or autonomous merge/deploy configured**. It does not change deadlines, judge individual employees, issue disciplinary actions or automate business approvals. The schedule is a proposed default; review actual workdays and hours before production.
+This MVP uses deterministic rules; the optional assistant is separate. There is **no email/WhatsApp notification connector, GitHub automation, or autonomous merge/deploy configured**. It does not change deadlines, judge individual employees, issue disciplinary actions or automate business approvals. The schedule is a proposed default; review actual workdays and hours before production.
 
 ## Security and release limitations
-This MVP needs a production security review before storing sensitive employee/client data. Limit access to trusted staff; configure edge rate-limiting, approved access and encrypted backups. Process-local login throttling is not a complete abuse defense. A single SQLite service does not provide high availability. Password recovery/account deactivation, MFA, shared enterprise identity, global policy configuration, email delivery, external AI and GitHub integrations remain on the roadmap.
+This MVP needs a production security review before storing sensitive employee/client data. Limit access to trusted staff; configure edge rate-limiting, approved access and encrypted backups. Process-local login throttling is not a complete abuse defense. A single SQLite service does not provide high availability. Self-service recovery, MFA, shared enterprise identity, global policy configuration, email delivery and GitHub integrations remain on the roadmap.
 
 ## Codex collaboration
 See AGENTS.md and ROADMAP.md. Work using reviewed Git commits and PRs; keep deployments under human-approved access and never commit secrets. GitHub CI tests each push and PR.
 
 ## Editing tasks
 In Tasks, choose **Edit details** to revise the title, description, project, assignee, deadline or priority. Admins can edit across departments. Heads can edit when both the original and new project and assignee belong to their department. Changes preserve status and blockers and record changed field names in the audit log. Use **Update status** separately to report progress.
+
+## Local operations suite (phases 1–4)
+
+On first startup, init applies the additive SQLite migration in suite.py to a version 0 database and sets user_version to 1. Before upgrading an existing workspace, make and verify a backup using the procedure above. To roll back, stop the app, restore the pre-upgrade backup using the matching previous code and verify health and login. A restore discards changes since the backup.
+
+1. Command center links to current notifications, approvals and waiting tasks. Drag cards on Kanban or select a title to update it. Calendar groups deadlines, department events, contact follow-ups and quotation expiry dates. Team lets admins deactivate, restore and reset other accounts. Reset revokes sessions and requires a password change.
+2. Members submit requests and read department articles. Heads and admins publish articles, set open-task capacity (default five), link prerequisites and review requests within scope. Authors cannot decide their own requests or quotes. A second eligible account is required. Completed dependents must be reopened before their prerequisites.
+3. In CRM, qualify leads and convert them to clients. Choose the matching department and client for quotations. Approval records an internal decision only. Finance is an admin-only cash ledger in PKR with optional client links. Record actual payments separately. Records are append-only except for workflow transitions.
+4. Automations generate leadership inbox reminders for blocked, overdue and due-today tasks when the dashboard reloads. Use Refresh in Notifications to re-evaluate. These are current alerts, not a delivery archive. Weekly snapshots compare task counts against the last saved Friday review. The scheduler must be running on Friday between 18:00 and midnight local time.
+
+### NOVA AI
+
+Local mode uses rule-based work summaries and keyword matches. To opt into model calls, configure both NOVA_AI_MODEL and OPENAI_API_KEY through the server environment or ignored Compose .env after approving the model and data handling. Leave either unset to keep processing local. Never commit keys. Only submitting the assistant form initiates a model request. All signed-in workspace users share 30 attempts per local day, including failures. Each request includes the question and up to 8,000 characters of role-scoped context, potentially including staff names, blockers, pending titles and article excerpts. Output is limited to 600 tokens. The request sets store=false. Review provider retention terms before enabling. The assistant has no write tools. Failed provider requests fall back to local summaries.
+
+Run node --check static/suite.js and node tests/views.js alongside the original checks. The view tests exercise rendering with a stub DOM.

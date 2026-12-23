@@ -1,4 +1,5 @@
 """NOVA OS: private, role-scoped operations management for a small company."""
+import suite
 import asyncio
 import hashlib
 import hmac
@@ -57,7 +58,10 @@ def db():
         c.rollback(); raise
     finally: c.close()
 def init():
-    with db() as c: c.executescript(SCHEMA)
+    with db() as c:
+        c.executescript(SCHEMA)
+        if c.execute('PRAGMA user_version').fetchone()[0]==0:
+            c.executescript(suite.MIGRATION)
 def hash_password(password):
     salt=secrets.token_hex(16)
     return salt+'$'+hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=2**14,r=8,p=1).hex()
@@ -130,6 +134,15 @@ def run_report(scope,slot):
         existing=c.execute('SELECT id FROM reports WHERE scope=? AND slot=?',(scope,slot)).fetchone()
         if existing: return existing['id']
         payload=operational_snapshot(c,scope)
+        if slot.startswith('Weekly '):
+            previous=c.execute("SELECT payload FROM reports WHERE scope=? AND slot LIKE 'Weekly %' ORDER BY id DESC LIMIT 1",(scope,)).fetchone()
+            if previous:
+                baseline=json.loads(previous['payload'])
+                changes=', '.join(f"{key} {payload['counts'][key]-baseline['counts'][key]:+d}"
+                                  for key in ('open','done','overdue','blocked'))
+                payload['recommendations'].insert(0,f"Change since {baseline['date']} in task counts: {changes}.")
+            else:
+                payload['recommendations'].insert(0,'First weekly snapshot. Future reports will compare against this baseline.')
         c.execute('INSERT OR IGNORE INTO reports(scope,slot,created_at,payload) VALUES(?,?,?,?)',(scope,slot,now(),json.dumps(payload)))
         return c.execute('SELECT id FROM reports WHERE scope=? AND slot=?',(scope,slot)).fetchone()['id']
 async def agent_loop():
@@ -141,7 +154,10 @@ async def agent_loop():
                 hours=[h for h in (9,14,18) if n.hour>=h]
                 if hours:
                     slot=f'{n.date()} {max(hours):02d}:00'
-                    for scope in ('all',*DEPTS): await asyncio.to_thread(run_report,scope,slot)
+                    for scope in ('all',*DEPTS):
+                        await asyncio.to_thread(run_report,scope,slot)
+                        if n.weekday()==4 and n.hour>=18:
+                            await asyncio.to_thread(run_report,scope,f'Weekly {n.date()}')
         except Exception as exc: print('Operations scheduler error:',type(exc).__name__,file=sys.stderr)
         await asyncio.sleep(60)
 @asynccontextmanager
@@ -173,6 +189,7 @@ async def security(request,call_next):
     if SECURE: response.headers['Strict-Transport-Security']='max-age=31536000'
     return response
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
+suite.register(sys.modules[__name__])
 @app.get('/')
 def index(): return FileResponse(BASE/'static'/'index.html')
 @app.get('/healthz')
@@ -202,6 +219,7 @@ def login(body:Login,request:Request,response:Response):
     _attempts[key]=[v for v in _attempts.get(key,[]) if t-v<900]
     if len(_attempts[key])>=8: raise HTTPException(429,'Too many sign-in attempts. Try again later.')
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
         row=c.execute('SELECT * FROM users WHERE email=? AND active=1',(body.email,)).fetchone()
         if not row or not check_password(body.password,row['password_hash']):
             _attempts[key].append(t);raise HTTPException(401,'Incorrect email or password.')
@@ -221,6 +239,9 @@ def password(body:PasswordChange,request:Request,response:Response):
     u=user_for(request,allow_change=True)
     if not check_password(body.current,u['password_hash']): raise HTTPException(400,'Current password incorrect.')
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if not c.execute('SELECT 1 FROM users WHERE id=? AND password_hash=? AND active=1',(u['id'],u['password_hash'])).fetchone():
+            raise HTTPException(409,'Sign in again.')
         c.execute('UPDATE users SET password_hash=?,must_change=0 WHERE id=?',(hash_password(body.new),u['id']));c.execute('DELETE FROM sessions WHERE user_id=?',(u['id'],));audit(c,u['id'],'password_changed','Password updated')
     response.delete_cookie('nova_session',path='/',secure=SECURE,httponly=True,samesite='strict');return {'ok':True}
 @app.get('/api/dashboard')
@@ -229,8 +250,9 @@ def dashboard(request:Request):
     with db() as c:
         tasks=task_rows(c,u);projects=project_rows(c,u);members=scoped_users(c,u)
         current=today(); counts={'total':len(tasks),'open':sum(t['status']!='done' for t in tasks),'done':sum(t['status']=='done' for t in tasks),'overdue':sum(t['status']!='done' and t['due_date']<current for t in tasks),'blocked':sum(t['status']=='blocked' for t in tasks)}
+        extra=suite.workspace(c,u,tasks,members,current)
         own_update=c.execute('SELECT completed,"next",blocker FROM updates WHERE user_id=? AND local_date=?',(u['id'],current)).fetchone()
-    return {'user':public_user(u),'tasks':tasks,'projects':projects,'members':members,'counts':counts,'date':current,'timezone':str(TZ),'agent_enabled':AGENT_ENABLED,'daily_update':dict(own_update) if own_update else None}
+    return {**extra,'user':public_user(u),'tasks':tasks,'projects':projects,'members':members,'counts':counts,'date':current,'timezone':str(TZ),'agent_enabled':AGENT_ENABLED,'daily_update':dict(own_update) if own_update else None}
 @app.post('/api/users',status_code=201)
 def create_user(b:UserCreate,request:Request):
     u=user_for(request)
@@ -287,6 +309,12 @@ def update_task(task_id:int,b:TaskUpdate,request:Request):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         row=select_task(c,u,task_id)
+        if b.status=='done' and c.execute(
+                "SELECT 1 FROM dependencies d JOIN tasks t ON t.id=d.prerequisite WHERE d.task=? AND t.status!='done'",(task_id,)).fetchone():
+            raise HTTPException(409,'Complete prerequisites first.')
+        if row['status']=='done' and b.status!='done' and c.execute(
+                "SELECT 1 FROM dependencies d JOIN tasks t ON t.id=d.task WHERE d.prerequisite=? AND t.status='done'",(task_id,)).fetchone():
+            raise HTTPException(409,'Reopen completed dependents first.')
         c.execute('UPDATE tasks SET status=?,blocker=?,updated_at=? WHERE id=?',(b.status,b.blocker if b.status=='blocked' else '',now(),row['id']));audit(c,u['id'],'task_updated',f'Task {task_id}: {row["status"]} → {b.status}')
     return {'ok':True}
 @app.post('/api/updates')
