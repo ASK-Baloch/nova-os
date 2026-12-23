@@ -94,3 +94,29 @@ class Workforce(unittest.TestCase):
         self.other.patch(f'/api/tasks/{b}',json={'status':'done'})
         agents.cycle(nova)
         self.assertEqual(self.dashboard(self.other)['jobs'][0]['state'],'closed')
+
+    def test_member_support_and_private_memory(self):
+        uid,email=self.make_user('builder','Technology','member')
+        client=self.accept_password(email)
+        self.addCleanup(client.close)
+        self.task(self.project(),uid,'Member assignment')
+        self.task(self.project(),self.head_id,'Hidden assignment')
+        self.act(client,'remember',agent='ATLAS',text='Use short lists')
+        self.act(client,'remember',403,agent='LEDGER',text='Private')
+        self.act(client,'support',destination='Commercial',text='Need a status check')
+        self.act(client,'run',403)
+        request=self.dashboard(client)['jobs'][0]
+        self.act(client,'send',403,id=request['id'])
+        self.act(self.head,'send',id=request['id'])
+        self.assertNotIn('Use short lists',str(self.dashboard(self.head)))
+        result=client.post('/api/assistant',json=dict(question='Plan')).json()['answer']
+        self.assertIn('Member assignment',result)
+        self.assertIn('Use short lists',result)
+        self.assertNotIn('Hidden assignment',result)
+        for agent in ('NOVA','NEXUS','LEDGER'):
+            self.assertEqual(client.post('/api/assistant',json=dict(question='Report',agent=agent)).status_code,403)
+        note=self.dashboard(client)['notes'][0]['id']
+        self.act(self.other,'forget',403,id=note)
+        self.act(client,'forget',id=note)
+        agents.cycle(nova)
+        self.assertFalse(self.dashboard(client)['runs'])
