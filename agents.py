@@ -69,3 +69,61 @@ def permitted(u):
     if u['role']=='admin':
         return list(ROLES)
     return [TEAMS[u['dept']], 'AURA','ARCHIVE']
+
+def mail(c,uid,agent,day,text,key):
+    c.execute('INSERT OR IGNORE INTO agent_mail(recipient,agent,day,message,dedup) VALUES(?,?,?,?,?)',
+              (uid,agent,day,text,key))
+
+def facts_for(c,tasks,records,people,day):
+    active=[t for t in tasks if t['status']!='done']
+    late=[t for t in active if t['due_date']<day]
+    blocked=[t for t in active if t['status']=='blocked']
+    ids={t['id'] for t in active}
+    waiting={r[0] for r in c.execute("""SELECT d.task FROM dependencies d
+        JOIN tasks p ON p.id=d.prerequisite WHERE p.status!='done'""") if r[0] in ids}
+    limits=dict(c.execute('SELECT person,slots FROM capacity'))
+    submitted={r[0] for r in c.execute('SELECT user_id FROM updates WHERE local_date=?',(day,))}
+    return dict(open=len(active),done=len(tasks)-len(active),overdue=len(late),blocked=len(blocked),
+        waiting=len(waiting),missing=sum(m['id'] not in submitted for m in people),
+        overloaded=sum(sum(t['assignee']==m['id'] for t in active)>limits.get(m['id'],5) for m in people),
+        decisions=sum(r['stage']=='pending' for r in records),
+        followups=sum(r['kind']=='contact' and r['stage']!='lost' and bool(r['day']) and r['day']<=day for r in records),
+        articles=sum(r['kind']=='article' for r in records),
+        risk_ids=sorted(waiting|{t['id'] for t in late+blocked})[:12])
+
+def analyze(name,f,rows,level):
+    if name=='LEDGER':
+        income=sum(r['cents'] for r in rows if r['kind']=='income')
+        expenses=sum(r['cents'] for r in rows if r['kind']=='expense')
+        return (f"Recorded cash · PKR {income/100:,.2f} in, {expenses/100:,.2f} out, "
+                f"{(income-expenses)/100:,.2f} net."+
+                (' Review negative cash flow.' if level>=2 and expenses>income else ''))
+    if name=='AURA':
+        requests=sum(r['kind']=='request' and r['stage']=='pending' for r in rows)
+        return f"{f['missing']} check-ins outstanding today. {requests} pending internal requests."
+    if name=='ARCHIVE':
+        return f"{f['articles']} published articles."
+    lines=[f"{f['open']} open · {f['done']} complete · {f['overdue']} overdue · {f['blocked']} blocked · {f['waiting']} waiting.",
+           f"{f['overloaded']} above capacity · {f['decisions']} pending decisions · {f['followups']} follow-ups due."]
+    if name=='ATLAS':
+        lines.append(f"Engineering dependencies waiting ? {f['waiting']}")
+    if name=='PULSE':
+        lines.append(f"Unqualified leads ? {sum(r['kind']=='contact' and r['stage']=='lead' for r in rows)}")
+    if name=='NEXUS':
+        lines.append(f"Quotations awaiting review ? {sum(r['kind']=='quote' and r['stage']=='pending' for r in rows)}")
+    if name=='ORBIT':
+        lines.append(f"Department events ? {sum(r['kind']=='event' for r in rows)}")
+    if f['risk_ids']:
+        lines.append('Review tasks '+', '.join('#'+str(i) for i in f['risk_ids']))
+    if level>=2:
+        if f['blocked'] or f['waiting']:
+            lines.append('Confirm prerequisite owners and unblock dependent work first.')
+        if f['overdue']:
+            lines.append('Agree recovery dates with owners of overdue tasks.')
+        if f['overloaded']:
+            lines.append('Review capacity before assigning new work.')
+        if f['decisions']:
+            lines.append('Review pending submissions in Approvals.')
+        if f['followups']:
+            lines.append('Check due client contacts in CRM.')
+    return '\n'.join(lines)
