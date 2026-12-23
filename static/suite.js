@@ -1,7 +1,7 @@
 'use strict';
 const modules = [
   ['board','▥','Kanban'],['calendar','□','Calendar'],['inbox','◫','Notifications'],
-
+  ['decisions','✓','Approvals'],['planning','▧','Workload'],['library','▤','Knowledge'],
 
 ];
 items.splice(3,0,...modules);
@@ -17,7 +17,7 @@ const pending=()=>records('request','quote').filter(r=>r.stage==='pending');
 const unread=()=>state.d.notices.filter(x=>!x.read).length;
 function pulse(){
   const waiting=state.d.tasks.filter(t=>t.needs.some(p=>!p.done)).length;
-  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${waiting} waiting on tasks`,'board')}</section>`;
+  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${pending().length} pending decisions`,'decisions')}${jump(`${waiting} waiting on tasks`,'board')}</section>`;
 }
 function board(){
   return header('Kanban','Drag a card to change status or select its title to update it.',lead()?action('New task','new-task'):'')+
@@ -67,6 +67,14 @@ function inbox(){
     card(`${unread()} unread`,list([...state.d.notices].sort((a,b)=>a.read-b.read).map(x=>row(x.label,x.read?'Read':'Unread',
       jump('Open',x.page)+(x.read?'':btn('Mark read','read',state.d.notices.indexOf(x)))))));
 }
+function planning(){
+  return header('Workload','Capacity is the maximum number of concurrent open tasks per person.')+
+    card('Assignment capacity',list(state.d.members.map(m=>{
+      const open=state.d.tasks.filter(t=>t.assignee===m.id&&t.status!=='done');
+      return row(m.name,`${open.length} / ${m.slots} slots · ${open.filter(overdue).length} overdue${m.active?'':' · inactive'}`,
+        (open.length>m.slots?badge('overloaded'):'')+btn('Set capacity','capacity',m.id)+btn('View tasks','assigned',m.id));
+    })));
+}
 function accountControls(m){
   return admin()&&m.id!==state.user.id?`<div class="actions">${btn(m.active?'Deactivate':'Reactivate',m.active?'pause':'restore',m.id)}${btn('Reset password','reset',m.id)}</div>`:'';
 }
@@ -75,10 +83,18 @@ function recordView(r,controls=''){
   const client=records('contact').find(c=>c.id===r.client);
   return row(`#${r.id} · ${r.title}`,[r.kind,r.stage,client?.title,r.cents?money(r.cents):'',r.dept,r.author,r.day?niceDate(r.day):'',r.decided_by?'Reviewed by '+r.decided_by:''].filter(Boolean).join(' · '),controls,r.body);
 }
+function decisions(){
+  return header('Approvals','A different department lead or administrator must review each submission within their access scope.',btn('New request','request'))+
+    card('Decision history',list(records('request','quote').map(r=>recordView(r,lead()&&r.owner!==state.user.id&&r.stage==='pending'?btn('Approve','approve',r.id)+btn('Reject','reject',r.id):''))));
+}
+function library(){
+  return header('Knowledge base','Search department articles by title or content.',lead()?btn('Publish article','article'):'')+
+    card('Articles','<input type="search" id="lookup" placeholder="Search articles">'+list(records('article').map(r=>recordView(r))));
+}
 document.addEventListener('input',ev=>{
   if(ev.target.id==='lookup')document.querySelectorAll('#page article').forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(ev.target.value.toLowerCase()));
 });
-const suitePages={board,calendar,inbox};
+const suitePages={board,calendar,inbox,planning,decisions,library};
 function createRecord(kind){
   const clients=records('contact').filter(r=>r.stage==='client');
   const cash=['income','expense','quote'].includes(kind);
