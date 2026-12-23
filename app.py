@@ -134,6 +134,15 @@ def run_report(scope,slot):
         existing=c.execute('SELECT id FROM reports WHERE scope=? AND slot=?',(scope,slot)).fetchone()
         if existing: return existing['id']
         payload=operational_snapshot(c,scope)
+        if slot.startswith('Weekly '):
+            previous=c.execute("SELECT payload FROM reports WHERE scope=? AND slot LIKE 'Weekly %' ORDER BY id DESC LIMIT 1",(scope,)).fetchone()
+            if previous:
+                baseline=json.loads(previous['payload'])
+                changes=', '.join(f"{key} {payload['counts'][key]-baseline['counts'][key]:+d}"
+                                  for key in ('open','done','overdue','blocked'))
+                payload['recommendations'].insert(0,f"Change since {baseline['date']} in task counts: {changes}.")
+            else:
+                payload['recommendations'].insert(0,'First weekly snapshot. Future reports will compare against this baseline.')
         c.execute('INSERT OR IGNORE INTO reports(scope,slot,created_at,payload) VALUES(?,?,?,?)',(scope,slot,now(),json.dumps(payload)))
         return c.execute('SELECT id FROM reports WHERE scope=? AND slot=?',(scope,slot)).fetchone()['id']
 async def agent_loop():
@@ -145,7 +154,10 @@ async def agent_loop():
                 hours=[h for h in (9,14,18) if n.hour>=h]
                 if hours:
                     slot=f'{n.date()} {max(hours):02d}:00'
-                    for scope in ('all',*DEPTS): await asyncio.to_thread(run_report,scope,slot)
+                    for scope in ('all',*DEPTS):
+                        await asyncio.to_thread(run_report,scope,slot)
+                        if n.weekday()==4 and n.hour>=18:
+                            await asyncio.to_thread(run_report,scope,f'Weekly {n.date()}')
         except Exception as exc: print('Operations scheduler error:',type(exc).__name__,file=sys.stderr)
         await asyncio.sleep(60)
 @asynccontextmanager
