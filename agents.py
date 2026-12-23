@@ -279,6 +279,67 @@ def cycle(n,manual=False):
     return total
 
 
+def allowed_jobs(c,u):
+    if u['role']=='admin':
+        where,args='1=1',()
+    elif u['role']=='head':
+        where,args='origin=? OR (destination=? AND state NOT IN (\'proposed\',\'rejected\'))',(u['dept'],u['dept'])
+    else:
+        where,args='sender=?',(u['id'],)
+    return where,args
+
+def workspace(c,n,u,extra):
+    admin=u['role']=='admin'
+    lead=u['role']!='member'
+    cfg=registry(c)
+    settings=policy(c)
+    allowed=permitted(u)
+    agents=[cfg[name] for name in allowed]
+    runs=[]
+    for agent in agents:
+        name=agent['name']
+        if not admin and (not lead or name in ('NOVA','AURA','ARCHIVE')):
+            continue
+        history=[dict(r) for r in c.execute("""SELECT id,agent,slot,created,summary FROM agent_runs
+            WHERE agent=? ORDER BY id DESC LIMIT 12""",(name,))]
+        if name=='NOVA':
+            history.extend(dict(r) for r in c.execute("""SELECT id,agent,slot,created,summary FROM agent_runs
+                WHERE agent='NOVA' AND (slot LIKE 'Monthly %' OR slot LIKE 'Weekly %') ORDER BY id DESC LIMIT 12""")
+                           if r['id'] not in {h['id'] for h in history})
+        runs.extend(history)
+    if admin:
+        for entry in runs:
+            advice=c.execute('SELECT provider,body FROM agent_advice WHERE run=?',(entry['id'],)).fetchone()
+            if advice:
+                entry['summary']+='\n\n'+advice['provider']+' ? Advisory analysis\n'+advice['body']
+    where,args=allowed_jobs(c,u)
+    jobs=[]
+    for r in c.execute(f"""SELECT * FROM agent_jobs WHERE {where}
+            ORDER BY state IN ('proposed','accepted','sent') DESC,id DESC LIMIT 100""",args):
+        j=dict(r)
+        if not admin and j['origin']!=u['dept']:
+            j['task']=j['sender']=None
+        if not admin and j['destination']!=u['dept']:
+            j['prerequisite']=None
+        jobs.append(j)
+    seen={r[0] for r in c.execute('SELECT notice FROM seen WHERE person=?',(u['id'],))}
+    def notify(key,label):
+        extra['notices'].insert(0,dict(key=key,label=label,page='workforce',read=key in seen))
+    for m in c.execute('SELECT * FROM agent_mail WHERE recipient=? AND day=? ORDER BY id',(u['id'],n.today())):
+        if not (m['agent']=='AURA' and c.execute('SELECT 1 FROM updates WHERE user_id=? AND local_date=?',(u['id'],n.today())).fetchone()):
+            notify(f"mail-{m['id']}",m['agent']+' · '+m['message'])
+    for j in jobs:
+        if j['state'] in ('proposed','sent','accepted') or j['sender']==u['id']:
+            notify(f"job-{j['id']}-{j['state']}",f"{TEAMS[j['origin']]} → {TEAMS[j['destination']]} · {j['state']} · #{j['id']}")
+    notes=[dict(r) for r in c.execute('SELECT * FROM agent_notes WHERE owner=? ORDER BY id DESC LIMIT 60',(u['id'],))]
+    result=dict(agents=agents,paused=bool(settings['paused']),runs=runs,jobs=jobs,notes=notes,
+                personal=TEAMS[u['dept']],provider=provider(),automatic=n.AGENT_ENABLED)
+    if admin:
+        usage=c.execute('SELECT calls FROM usage_daily WHERE day=?',(n.today(),)).fetchone()
+        result.update(limit=settings['daily_limit'],used=usage[0] if usage else 0,
+                      scheduled_analysis=os.getenv('NOVA_SCHEDULED_ANALYSIS','').lower()=='true' and provider()!='Local rules')
+    return result
+
 def provider():
     if os.getenv('NOVA_LOCAL_MODEL'):
         return 'Local model'

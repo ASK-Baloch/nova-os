@@ -256,6 +256,7 @@ def dashboard(request:Request):
         tasks=task_rows(c,u);projects=project_rows(c,u);members=scoped_users(c,u)
         current=today(); counts={'total':len(tasks),'open':sum(t['status']!='done' for t in tasks),'done':sum(t['status']=='done' for t in tasks),'overdue':sum(t['status']!='done' and t['due_date']<current for t in tasks),'blocked':sum(t['status']=='blocked' for t in tasks)}
         extra=suite.workspace(c,u,tasks,members,current)
+        extra['workforce']=agents.workspace(c,sys.modules[__name__],u,extra)
         own_update=c.execute('SELECT completed,"next",blocker FROM updates WHERE user_id=? AND local_date=?',(u['id'],current)).fetchone()
     return {**extra,'user':public_user(u),'tasks':tasks,'projects':projects,'members':members,'counts':counts,'date':current,'timezone':str(TZ),'agent_enabled':AGENT_ENABLED,'daily_update':dict(own_update) if own_update else None}
 @app.post('/api/users',status_code=201)
