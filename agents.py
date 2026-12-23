@@ -312,6 +312,7 @@ def workspace(c,n,u,extra):
             advice=c.execute('SELECT provider,body FROM agent_advice WHERE run=?',(entry['id'],)).fetchone()
             if advice:
                 entry['summary']+='\n\n'+advice['provider']+' ? Advisory analysis\n'+advice['body']
+    runs.sort(key=lambda r:(r['agent']=='NOVA',r['id']),reverse=True)
     where,args=allowed_jobs(c,u)
     jobs=[]
     for r in c.execute(f"""SELECT * FROM agent_jobs WHERE {where}
