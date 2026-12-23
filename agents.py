@@ -155,3 +155,30 @@ def coordinate(c,n,config,tasks):
             c.execute("""UPDATE agent_jobs SET state=CASE WHEN state IN ('rejected','resolved')
                        THEN state ELSE 'closed' END,updated=?,dedup=NULL WHERE id=?""",(n.now(),job['id']))
             n.audit(c,None,'agent_closed',f"Dependency job {job['id']} cleared")
+
+def alerts(c,n,config,tasks,day):
+    leaders=c.execute("SELECT id,role,dept FROM users WHERE active=1 AND role IN ('head','admin')").fetchall()
+    for task in tasks:
+        if task['status']=='done':
+            continue
+        risk='blocked' if task['status']=='blocked' else 'overdue' if task['due_date']<day else None
+        if not risk:
+            continue
+        name=TEAMS[task['department']]
+        if config[name]['level']<3:
+            continue
+        for person in leaders:
+            if person['role']=='admin':
+                if config['NOVA']['level']<3:
+                    continue
+            elif person['dept']!=task['department']:
+                continue
+            key=f"alert:{day}:{person['id']}:{task['id']}:{risk}"
+            mail(c,person['id'],name,day,f"Task #{task['id']} flagged {risk}. Review in Kanban.",key)
+    if config['NOVA']['level']>=3:
+        cutoff=(datetime.fromisoformat(n.now())-timedelta(hours=24)).isoformat()
+        for job in c.execute("SELECT id FROM agent_jobs WHERE state IN ('sent','accepted','proposed') AND updated<?",(cutoff,)):
+            for person in leaders:
+                if person['role']=='admin':
+                    mail(c,person['id'],'NOVA',day,f"Request #{job['id']} unchanged for over 24 hours.",
+                         f"escalation:{day}:{person['id']}:{job['id']}")
