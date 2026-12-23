@@ -1,4 +1,5 @@
 """NOVA OS: private, role-scoped operations management for a small company."""
+import suite
 import asyncio
 import hashlib
 import hmac
@@ -57,7 +58,10 @@ def db():
         c.rollback(); raise
     finally: c.close()
 def init():
-    with db() as c: c.executescript(SCHEMA)
+    with db() as c:
+        c.executescript(SCHEMA)
+        if c.execute('PRAGMA user_version').fetchone()[0]==0:
+            c.executescript(suite.MIGRATION)
 def hash_password(password):
     salt=secrets.token_hex(16)
     return salt+'$'+hashlib.scrypt(password.encode(),salt=bytes.fromhex(salt),n=2**14,r=8,p=1).hex()
