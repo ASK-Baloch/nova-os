@@ -127,3 +127,31 @@ def analyze(name,f,rows,level):
         if f['followups']:
             lines.append('Check due client contacts in CRM.')
     return '\n'.join(lines)
+
+def handoff(c,n,origin,dest,task,pre,sender,message,state,key):
+    stamp=n.now()
+    result=c.execute("""INSERT OR IGNORE INTO agent_jobs
+        (origin,destination,task,prerequisite,sender,message,state,created,updated,dedup)
+        VALUES(?,?,?,?,?,?,?,?,?,?)""",(origin,dest,task,pre,sender,message,state,stamp,stamp,key))
+    if result.rowcount:
+        n.audit(c,sender,'agent_handoff',f'Job {result.lastrowid} · {origin} to {dest} · {state}')
+
+def coordinate(c,n,config,tasks):
+    indexed={t['id']:t for t in tasks}
+    live=set()
+    for task,pre in c.execute('SELECT task,prerequisite FROM dependencies'):
+        source,target=indexed[task],indexed[pre]
+        origin,dest=source['department'],target['department']
+        if origin==dest or 'done' in (source['status'],target['status']):
+            continue
+        key=f'edge:{task}:{pre}:{origin}:{dest}'
+        live.add(key)
+        level=config[TEAMS[origin]]['level']
+        if level>=2 and config[TEAMS[dest]]['level']>=1:
+            handoff(c,n,origin,dest,task,pre,None,'Another team is waiting on this prerequisite.',
+                    'sent' if level==4 else 'proposed',key)
+    for job in c.execute("SELECT * FROM agent_jobs WHERE prerequisite IS NOT NULL AND dedup IS NOT NULL").fetchall():
+        if job['dedup'] not in live:
+            c.execute("""UPDATE agent_jobs SET state=CASE WHEN state IN ('rejected','resolved')
+                       THEN state ELSE 'closed' END,updated=?,dedup=NULL WHERE id=?""",(n.now(),job['id']))
+            n.audit(c,None,'agent_closed',f"Dependency job {job['id']} cleared")
