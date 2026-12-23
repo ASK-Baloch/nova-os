@@ -121,6 +121,18 @@ class Workforce(unittest.TestCase):
         agents.cycle(nova)
         self.assertFalse(self.dashboard(client)['runs'])
 
+    def test_personal_model_context_excludes_workspace_chat(self):
+        self.task(self.project(),self.head_id,'Department assignment')
+        self.task(self.project(),self.client.get('/api/me').json()['id'],'My assignment')
+        workspace=self.client.post('/api/assistant',json={'question':'Plan','rules':True})
+        self.assertIn('Department assignment',workspace.json()['answer'])
+        with patch.dict(os.environ,{'NOVA_LOCAL_MODEL':'test'}),patch('agents.infer',return_value='Plan') as infer:
+            response=self.client.post('/api/assistant',json={'question':'Plan','personal':True})
+            self.assertEqual(response.status_code,200)
+            evidence=infer.call_args.args[1]
+            self.assertIn('My assignment',evidence)
+            self.assertNotIn('Department assignment',evidence)
+
     def test_model_budget_and_scope(self):
         self.task(self.project(),self.head_id,'Restricted build')
         self.act(self.client,'limit',id=1)

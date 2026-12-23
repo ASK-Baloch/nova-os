@@ -561,8 +561,12 @@ def assist(n,u,b):
     answer=None
     engine='Local rules'
     if use_model:
-        past='\n'.join(r['body'][:350] for r in notes if r['kind']=='chat')
-        answer=infer(b.question,'Previous exchanges\n'+past+'\nCurrent evidence\n'+context,cfg['focus'])
+        # Earlier workspace conversations can include other people's assignments.
+        evidence=context
+        if not b.personal:
+            past='\n'.join(r['body'][:350] for r in notes if r['kind']=='chat')
+            evidence+='\nPrevious exchanges\n'+past
+        answer=infer(b.question,evidence,cfg['focus'])
         engine=provider()+' · verify before acting' if answer else 'Model unavailable · local rules'
     elif cfg['level']>=2 and not b.rules and provider()!='Local rules':
         engine='Model budget exhausted · local rules'
