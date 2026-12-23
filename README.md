@@ -79,8 +79,34 @@ On first startup, init applies the additive SQLite migration in suite.py to a ve
 3. In CRM, qualify leads and convert them to clients. Choose the matching department and client for quotations. Approval records an internal decision only. Finance is an admin-only cash ledger in PKR with optional client links. Record actual payments separately. Records are append-only except for workflow transitions.
 4. Automations generate leadership inbox reminders for blocked, overdue and due-today tasks when the dashboard reloads. Use Refresh in Notifications to re-evaluate. These are current alerts, not a delivery archive. Weekly snapshots compare task counts against the last saved Friday review. The scheduler must be running on Friday between 18:00 and midnight local time.
 
-### NOVA AI
+## Agent workforce (phases 5?9)
 
-Local mode uses rule-based work summaries and keyword matches. To opt into model calls, configure both NOVA_AI_MODEL and OPENAI_API_KEY through the server environment or ignored Compose .env after approving the model and data handling. Leave either unset to keep processing local. Never commit keys. Only submitting the assistant form initiates a model request. All signed-in workspace users share 30 attempts per local day, including failures. Each request includes the question and up to 8,000 characters of role-scoped context, potentially including staff names, blockers, pending titles and article excerpts. Output is limited to 600 tokens. The request sets store=false. Review provider retention terms before enabling. The assistant has no write tools. Failed provider requests fall back to local summaries.
+Open **Agent center** to review reports, see the daily plan and route support. Admins can run an immediate review, pause or resume scheduling, set the daily model call limit and configure each agent. **NOVA AI** answers scoped questions and drafts checklists or daily updates. Its My work option narrows task and decision context to the signed-in person. Idle overview, agent center and inbox screens refresh each minute. The service must stay running for automation.
 
-Run node --check static/suite.js and node tests/views.js alongside the original checks. The view tests exercise rendering with a stub DOM.
+### Reporting and access
+
+NOVA combines task counts, overdue and blocked task IDs, dependencies, capacity, follow-ups, pending approvals and timestamped specialist snapshots. Reports are saved and notifications delivered in the application. ATLAS serves Technology, PULSE serves Marketing & BD, NEXUS serves Commercial and ORBIT serves Operations. Leadership uses NOVA. LEDGER summarizes recorded cash in PKR, AURA checks missing updates and requests, and ARCHIVE checks knowledge coverage. These are roles in one Python process sharing a scheduler. They use the records already in NOVA OS. Cash totals reflect recorded entries only.
+
+Only admins see company-wide reports and LEDGER. Department heads see their own operational reports. Leadership users without admin rights can ask scoped NOVA questions but cannot access executive reports. Members see their assignments and submitted support requests. AURA and ARCHIVE assistants work within each caller's permissions. Chat history belongs to the signed-in account. The newest 40 exchanges and up to 20 explicit preferences per user are stored in SQLite. Users can remove individual entries. Avoid entering secrets. Previously saved reports and conversations are historical snapshots.
+
+### Autonomy and scheduling
+
+- Level 0 disables an agent. Level 1 observes and reports. Level 2 adds advice and proposes requests for cross-team prerequisites. Level 3 adds routine in-app reminders and alerts and is the default. Level 4 automatically dispatches those dependency requests. Members can request help explicitly. Their messages always require lead or admin review before delivery.
+- A source head or admin sends or rejects a proposal. A destination head or admin accepts and resolves it. Requests automatically close when the underlying dependency clears. Automatic requests share a generic message. Each department sees only its own side of the task link. Review free text before forwarding.
+- The service checks dependencies, blocked tasks and overdue work every minute and flags requests unchanged for 24 hours to admins. Normal weekday slots default to 08:30, 09:00, 10:00, 12:00, 14:00, 16:00, 17:30, 18:00 and 18:30 in NOVA_TIMEZONE. Each agent catches up the latest eligible slot for the current day. NOVA also compares snapshots on Fridays and at month-end from 18:30 until midnight. No retroactive backfill for missed days. Per-agent schedule edits affect weekday slots. The older Operations agent review schedule is separate.
+- Pause all stops future cycles including legacy scheduled reviews and assistant requests. Already started work may finish. Human decisions and manual record edits remain available. NOVA_AGENT_ENABLED=false disables the background scheduler on startup. Run one app worker. Agents cannot authorize contracts or payments, discipline staff, message external parties or deploy code.
+
+### Optional models
+
+With no model configured, deterministic summaries, keyword search, reminders, coordination and reports run locally. For model-assisted answers choose one approved provider in the server environment. Never commit credentials.
+
+- NOVA_LOCAL_MODEL selects an already-running chat-completions-compatible service at http://127.0.0.1:11434/v1/chat/completions on the app host. This takes precedence over OpenAI. The model server and weights are separate. Container loopback is inside the container.
+- NOVA_AI_MODEL and OPENAI_API_KEY enable the OpenAI Responses adapter. It sets store=false. Review provider retention and company data policies before enabling. The interactive UI defaults to local rules. Model calls may include the question, configured focus and up to 8,000 characters of scoped evidence including personal notes, recent exchanges, names, blockers, article excerpts and authorized reports.
+- NOVA_SCHEDULED_ANALYSIS=true separately opts into generated commentary on NOVA reports, including manual runs. The configured provider receives the executive rule summary including risk IDs, department metrics and recorded financial totals. Generated text is labeled and advisory. The model has no write tools.
+- All model attempts including failed requests share a daily company call ceiling (default 30, set 0 for rules only). Output is capped at 600 tokens per call. This bounds calls, not currency costs. The rule report survives model failure or quota exhaustion.
+
+### Migration and verification
+
+Back up and verify the database as described above before upgrading. Startup applies version 1 if necessary, then agents.py adds version 2 tables in a transaction and seeds the registry. For rollback, stop the app, restore the verified pre-upgrade backup with the prior code and verify login and health. Restoring discards later changes. Keep backups outside Git.
+
+Run the original tests plus node --check static/suite.js, node --check static/agents.js and node tests/views.js. On Windows with Chrome installed, python tests/browser_workforce.py checks the agent workflow using an isolated temporary profile and database.

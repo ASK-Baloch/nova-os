@@ -21,3 +21,14 @@
 .report-list .actions,.member .actions,#ask button{margin-top:10px;flex-wrap:wrap}
 .pill.overloaded{color:var(--bad)}
 @media(max-width:720px){.sidebar nav{flex-wrap:nowrap}.sidebar .nav-item{flex-shrink:0}.card-head{flex-wrap:wrap}.pulse{justify-content:flex-start}}
+.agent-hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;background:linear-gradient(115deg,#242044,#112d3c);border:1px solid #433e73;border-radius:18px;padding:24px;margin-bottom:18px}
+.agent-hero h2{font-size:clamp(19px,3vw,28px);margin:8px 0}
+.agent-heading{margin:28px 0 14px}
+.agent-note{border-top:1px solid var(--border);padding:14px 0;overflow-wrap:anywhere}
+.agent-note summary{cursor:pointer;color:var(--blue)}
+#agent-summary{line-height:1.85}
+#agent-notes{max-height:680px;overflow:auto}
+#ask .actions,.agent-hero .actions{flex-wrap:wrap}
+#ask .actions button{font-size:12px}
+#ask textarea{min-height:100px}
+#answer:empty{display:none}

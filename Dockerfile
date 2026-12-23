@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 NOVA_DB_PATH=/data/nova.sqlite3
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && groupadd --system nova && useradd --system --gid nova --home-dir /app nova && mkdir -p /data && chown nova:nova /data
-COPY app.py suite.py .
+COPY app.py suite.py agents.py .
 COPY static ./static
 USER nova
 EXPOSE 8000

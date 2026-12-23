@@ -6,6 +6,7 @@ services:
       NOVA_DB_PATH: /data/nova.sqlite3
       NOVA_COOKIE_SECURE: "true"
       NOVA_TIMEZONE: Asia/Karachi
+      NOVA_SCHEDULED_ANALYSIS: "${NOVA_SCHEDULED_ANALYSIS:-false}"
       NOVA_AI_MODEL: "${NOVA_AI_MODEL:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       NOVA_AGENT_ENABLED: "true"

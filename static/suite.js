@@ -17,7 +17,7 @@ const pending=()=>records('request','quote').filter(r=>r.stage==='pending');
 const unread=()=>state.d.notices.filter(x=>!x.read).length;
 function pulse(){
   const waiting=state.d.tasks.filter(t=>t.needs.some(p=>!p.done)).length;
-  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${pending().length} pending decisions`,'decisions')}${jump(`${waiting} waiting on tasks`,'board')}${jump('Ask NOVA','assistant')}</section>`;
+  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${pending().length} pending decisions`,'decisions')}${jump(`${waiting} waiting on tasks`,'board')}${jump('Agent center','workforce')}${jump('Ask NOVA','assistant')}</section>`;
 }
 function board(){
   return header('Kanban','Drag a card to change status or select its title to update it.',lead()?action('New task','new-task'):'')+
@@ -111,10 +111,6 @@ function rules(){
   return header('Automations','Matching tasks generate in-app messages for department heads and admins on dashboard refresh.',btn('New rule','rule'))+
     card('Notification rules',list(records('rule').map(r=>row(r.title,r.dept+' · '+r.stage+' · '+(r.reviewer?'Paused':'Active'),btn(r.reviewer?'Enable':'Disable',r.reviewer?'enable':'disable',r.id)))));
 }
-function assistant(){
-  return header('NOVA AI',state.d.cloud?'Sends your question, a scoped work summary and matching article excerpts to OpenAI.':'Local rules · Try blocked tasks, overdue work, decisions or article keywords.')+
-    card('Operational briefing','<form id="ask">'+area('Question','question','',true)+'<button class="primary">Ask NOVA</button></form><div class="copy notice" id="answer" aria-live="polite"></div>');
-}
 document.addEventListener('submit',async ev=>{
   if(ev.target.id!=='ask')return;
   ev.preventDefault();
@@ -124,9 +120,15 @@ document.addEventListener('submit',async ev=>{
   try{
     const result=await api('assistant','POST',Object.fromEntries(new FormData(ev.target)));
     output.textContent=result.engine+'\n\n'+result.answer;
+    if(!output.isConnected)return;
+    const dashboard=await api('dashboard');
+    if(output.isConnected && dashboard.user.id===state.user.id){
+      state.d=dashboard;
+      document.getElementById('agent-notes').innerHTML=conversations();
+    }
   }catch(err){output.textContent=err.message}finally{button.disabled=false}
 });
-const suitePages={board,calendar,inbox,planning,decisions,library,sales,finance,rules,assistant};
+const suitePages={board,calendar,inbox,planning,decisions,library,sales,finance,rules};
 function createRecord(kind){
   const clients=records('contact').filter(r=>r.stage==='client');
   const cash=['income','expense','quote'].includes(kind);
@@ -189,4 +191,3 @@ document.addEventListener('click',async ev=>{
     await save();
   }catch(err){notify(err.message,true)}finally{button.disabled=false}
 });
-(async()=>{try{state.user=await api('me');await initialize()}catch(err){loginView()}})();
