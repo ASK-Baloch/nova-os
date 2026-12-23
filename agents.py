@@ -222,6 +222,7 @@ def cycle(n,manual=False):
         rows=c.execute('SELECT * FROM records').fetchall()
         departments={agent:dept for dept,agent in TEAMS.items() if agent!='NOVA'}
         total=0
+        advisory=[]
         for name,slots in plans.items():
             dept=departments.get(name)
             team=[m for m in people if not dept or m['dept']==dept]
@@ -257,6 +258,8 @@ def cycle(n,manual=False):
                 run=c.execute('INSERT INTO agent_runs(agent,slot,created,summary,facts) VALUES(?,?,?,?,?)',
                               (name,slot,n.now(),summary,json.dumps(f))).lastrowid
                 total+=1
+                if level>=2 and name=='NOVA':
+                    advisory.append(run)
                 if level>=3:
                     for m in team:
                         uid=m['id']
@@ -270,9 +273,10 @@ def cycle(n,manual=False):
                             mail(c,uid,name,day,'Please share your daily update.',f'update:{day}:{uid}')
         n.audit(c,None,'agent_cycle',f'{total} rule briefings saved')
         c.execute("DELETE FROM agent_mail WHERE day<?",((moment.date()-timedelta(days=30)).isoformat(),))
+    if os.getenv('NOVA_SCHEDULED_ANALYSIS','').lower()=='true' and provider()!='Local rules':
+        for run_id in advisory:
+            advise(n,run_id)
     return total
-
-
 
 
 def provider():
@@ -291,6 +295,27 @@ def reserve(c,n,u,day):
     if used:
         n.audit(c,u['id'] if u else None,'assistant','Model request')
     return bool(used)
+
+def advise(n,run_id):
+    # Only NOVA receives generated commentary. Never wait for a provider under a DB lock.
+    with n.db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        cfg=registry(c)['NOVA']
+        if policy(c)['paused'] or cfg['level']<2:
+            return
+        report=c.execute("SELECT summary FROM agent_runs WHERE id=? AND agent='NOVA'",(run_id,)).fetchone()
+        if not report or c.execute('SELECT 1 FROM agent_advice WHERE run=?',(run_id,)).fetchone():
+            return
+        if not reserve(c,n,None,n.today()):
+            return
+        c.execute("INSERT INTO agent_advice VALUES(?,?,'Analysis pending')",(run_id,provider()))
+    answer=infer('Write a concise executive briefing. Rank the three most important risks with supporting figures, '
+                 'suggest next steps and note gaps. Do not judge individuals or make approval decisions.',
+                 report['summary'],cfg['focus'])
+    with n.db() as c:
+        c.execute('UPDATE agent_advice SET body=? WHERE run=?',
+                  (answer or 'Analysis unavailable. Use the rule report above.',run_id))
+        n.audit(c,None,'agent_advice',f'Executive report {run_id}')
 
 def infer(question,context,focus):
     instructions=('You are a NOVA OS work assistant. Answer using supplied evidence, cite task and article IDs. '
