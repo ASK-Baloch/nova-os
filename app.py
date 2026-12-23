@@ -218,6 +218,7 @@ def login(body:Login,request:Request,response:Response):
     _attempts[key]=[v for v in _attempts.get(key,[]) if t-v<900]
     if len(_attempts[key])>=8: raise HTTPException(429,'Too many sign-in attempts. Try again later.')
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
         row=c.execute('SELECT * FROM users WHERE email=? AND active=1',(body.email,)).fetchone()
         if not row or not check_password(body.password,row['password_hash']):
             _attempts[key].append(t);raise HTTPException(401,'Incorrect email or password.')
@@ -237,6 +238,9 @@ def password(body:PasswordChange,request:Request,response:Response):
     u=user_for(request,allow_change=True)
     if not check_password(body.current,u['password_hash']): raise HTTPException(400,'Current password incorrect.')
     with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if not c.execute('SELECT 1 FROM users WHERE id=? AND password_hash=? AND active=1',(u['id'],u['password_hash'])).fetchone():
+            raise HTTPException(409,'Sign in again.')
         c.execute('UPDATE users SET password_hash=?,must_change=0 WHERE id=?',(hash_password(body.new),u['id']));c.execute('DELETE FROM sessions WHERE user_id=?',(u['id'],));audit(c,u['id'],'password_changed','Password updated')
     response.delete_cookie('nova_session',path='/',secure=SECURE,httponly=True,samesite='strict');return {'ok':True}
 @app.get('/api/dashboard')
