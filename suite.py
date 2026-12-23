@@ -127,3 +127,57 @@ def register(n):
                 b.day.isoformat() if b.day else None,b.cents,b.client,stage,n.now())).lastrowid
             n.audit(c,u['id'],b.kind+'_created',f'Record {rid}')
             return {'id':rid}
+
+    @n.app.post('/api/workflow')
+    def change(b: Change,request: Request):
+        u=n.user_for(request)
+        uid=u['id']
+        op=b.action
+        with n.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if op=='read':
+                c.execute('INSERT OR IGNORE INTO seen VALUES(?,?)',(uid,b.text))
+                return {'ok':True}
+            n.require_lead(u)
+            if op in ('pause','restore','reset'):
+                check(u['role']=='admin' and uid!=b.id)
+                check(c.execute('SELECT 1 FROM users WHERE id=?',(b.id,)).fetchone())
+                if op=='reset':
+                    check(12<=len(b.text)<=128,'Use 12–128 characters.',422)
+                    c.execute('UPDATE users SET password_hash=?,must_change=1 WHERE id=?',(n.hash_password(b.text),b.id))
+                else:
+                    c.execute('UPDATE users SET active=? WHERE id=?',(op=='restore',b.id))
+                c.execute('DELETE FROM sessions WHERE user_id=?',(b.id,))
+            elif op=='capacity':
+                check(any(m['id']==b.id for m in n.scoped_users(c,u)))
+                check(b.value<=100,'Maximum 100 slots.',422)
+                c.execute('INSERT OR REPLACE INTO capacity VALUES(?,?)',(b.id,b.value))
+            elif op in ('link','unlink'):
+                task=n.select_task(c,u,b.id)
+                pre=n.select_task(c,u,b.value)
+                if op=='link':
+                    check(task['status']!='done','Reopen the task first.',409)
+                    cycle=c.execute("""WITH RECURSIVE chain(id) AS (SELECT ? UNION
+                        SELECT prerequisite FROM dependencies JOIN chain ON task=chain.id)
+                        SELECT 1 FROM chain WHERE id=?""",(pre['id'],task['id'])).fetchone()
+                    check(not cycle,'Circular dependency.',409)
+                    c.execute('INSERT OR IGNORE INTO dependencies VALUES(?,?)',(b.id,b.value))
+                else:
+                    c.execute('DELETE FROM dependencies WHERE task=? AND prerequisite=?',(b.id,b.value))
+            else:
+                r=next((r for r in visible(c,u) if r['id']==b.id),None)
+                check(r)
+                if op in ('approve','reject'):
+                    check(r['kind'] in ('request','quote') and r['owner']!=uid)
+                    check(r['stage']=='pending','Already decided.',409)
+                    c.execute('UPDATE records SET reviewer=?,stage=? WHERE id=?',
+                              (uid,'approved' if op=='approve' else 'rejected',b.id))
+                elif op in ('enable','disable'):
+                    check(r['kind']=='rule')
+                    c.execute('UPDATE records SET reviewer=? WHERE id=?',(uid if op=='disable' else None,b.id))
+                else:
+                    check(r['kind']=='contact' and r['stage'] in ('lead','qualified'))
+                    c.execute('UPDATE records SET stage=? WHERE id=?',
+                              ({'convert':'client','qualify':'qualified','lose':'lost'}[op],b.id))
+            n.audit(c,uid,'workflow_'+op,f'ID {b.id}, value {b.value}')
+            return {'ok':True}
