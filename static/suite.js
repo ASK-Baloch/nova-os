@@ -2,7 +2,7 @@
 const modules = [
   ['board','▥','Kanban'],['calendar','□','Calendar'],['inbox','◫','Notifications'],
   ['decisions','✓','Approvals'],['planning','▧','Workload'],['library','▤','Knowledge'],
-  ['sales','◎','CRM & quotes'],['finance','◈','Finance'],
+  ['sales','◎','CRM & quotes'],['finance','◈','Finance'],['assistant','✧','NOVA AI'],['rules','↻','Automations']
 ];
 items.splice(3,0,...modules);
 for(const [id,,title] of modules) pages[id]=title;
@@ -17,7 +17,7 @@ const pending=()=>records('request','quote').filter(r=>r.stage==='pending');
 const unread=()=>state.d.notices.filter(x=>!x.read).length;
 function pulse(){
   const waiting=state.d.tasks.filter(t=>t.needs.some(p=>!p.done)).length;
-  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${pending().length} pending decisions`,'decisions')}${jump(`${waiting} waiting on tasks`,'board')}</section>`;
+  return `<section class="pulse">${jump(`${unread()} unread`,'inbox')}${jump(`${pending().length} pending decisions`,'decisions')}${jump(`${waiting} waiting on tasks`,'board')}${jump('Ask NOVA','assistant')}</section>`;
 }
 function board(){
   return header('Kanban','Drag a card to change status or select its title to update it.',lead()?action('New task','new-task'):'')+
@@ -107,7 +107,26 @@ function finance(){
     `<section class="pulse"><strong>Income ${money(income)}</strong><strong>Expenses ${money(expense)}</strong><strong>Net ${money(income-expense)}</strong></section>`+
     card('Ledger',list(records('income','expense').map(r=>recordView(r))));
 }
-const suitePages={board,calendar,inbox,planning,decisions,library,sales,finance};
+function rules(){
+  return header('Automations','Matching tasks generate in-app messages for department heads and admins on dashboard refresh.',btn('New rule','rule'))+
+    card('Notification rules',list(records('rule').map(r=>row(r.title,r.dept+' · '+r.stage+' · '+(r.reviewer?'Paused':'Active'),btn(r.reviewer?'Enable':'Disable',r.reviewer?'enable':'disable',r.id)))));
+}
+function assistant(){
+  return header('NOVA AI',state.d.cloud?'Sends your question, a scoped work summary and matching article excerpts to OpenAI.':'Local rules · Try blocked tasks, overdue work, decisions or article keywords.')+
+    card('Operational briefing','<form id="ask">'+area('Question','question','',true)+'<button class="primary">Ask NOVA</button></form><div class="copy notice" id="answer" aria-live="polite"></div>');
+}
+document.addEventListener('submit',async ev=>{
+  if(ev.target.id!=='ask')return;
+  ev.preventDefault();
+  const output=document.getElementById('answer'),button=ev.target.querySelector('button');
+  button.disabled=true;
+  output.textContent='Reviewing visible records…';
+  try{
+    const result=await api('assistant','POST',Object.fromEntries(new FormData(ev.target)));
+    output.textContent=result.engine+'\n\n'+result.answer;
+  }catch(err){output.textContent=err.message}finally{button.disabled=false}
+});
+const suitePages={board,calendar,inbox,planning,decisions,library,sales,finance,rules,assistant};
 function createRecord(kind){
   const clients=records('contact').filter(r=>r.stage==='client');
   const cash=['income','expense','quote'].includes(kind);
