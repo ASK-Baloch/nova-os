@@ -488,3 +488,88 @@ def infer(question,context,focus):
     except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError):
         pass
     return None
+
+
+def assist(n,u,b):
+    import suite
+    day=n.today()
+    name=b.agent or ('NOVA' if u['role']=='admin' else TEAMS[u['dept']])
+    check(name in permitted(u))
+    with n.db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        cfg=registry(c)[name]
+        check(not policy(c)['paused'] and cfg['level'],'Agent unavailable.',409)
+        tasks=n.task_rows(c,u)
+        members=n.scoped_users(c,u)
+        rows=suite.workspace(c,u,tasks,members,day)['records']
+        target=next((dept for dept,agent in TEAMS.items() if agent==name and agent!='NOVA'),None)
+        if target:
+            tasks=[t for t in tasks if t['department']==target]
+            rows=[r for r in rows if r['dept']==target]
+            members=[m for m in members if m['dept']==target]
+        if b.personal:
+            tasks=[t for t in tasks if t['assignee']==u['id']]
+            members=[u]
+            rows=[r for r in rows if r['owner']==u['id'] or r['kind']=='article']
+        f=facts_for(c,tasks,rows,[m for m in members if m['active']],day)
+        notes=c.execute("""SELECT kind,body FROM agent_notes WHERE owner=? AND agent=?
+            ORDER BY kind='memory' DESC,id DESC LIMIT 24""",(u['id'],name)).fetchall()
+        latest=None
+        if name=='NOVA' and u['role']=='admin' and not b.personal:
+            latest=c.execute("SELECT summary FROM agent_runs WHERE agent='NOVA' ORDER BY id DESC LIMIT 1").fetchone()
+        use_model=cfg['level']>=2 and provider()!='Local rules' and not b.rules and reserve(c,n,u,day)
+    q=b.question.lower()
+    active=[t for t in tasks if t['status']!='done']
+    active.sort(key=lambda t:(t['due_date'],t['priority'] not in ('urgent','high')))
+    lines=[f"{name} · {day}",analyze(name,f,rows,cfg['level'])]
+    if latest:
+        lines.extend(['Latest saved executive briefing',latest[0]])
+    if name=='LEDGER':
+        lines.extend(f"#{r['id']} {r['kind']} · PKR {r['cents']/100:,.2f} · {r['day']}"
+                     for r in [r for r in rows if r['kind'] in ('income','expense')][:10])
+    elif name=='AURA':
+        lines.extend(f"Request #{r['id']} · {r['title']} · {r['stage']}" for r in rows if r['kind']=='request')
+    elif name!='ARCHIVE':
+        if 'block' in q:
+            active=[t for t in active if t['status']=='blocked' or any(not x['done'] for x in t['needs'])]
+        if 'overdue' in q:
+            active=[t for t in active if t['due_date']<day]
+        if 'update' in q:
+            lines.append('Daily draft · currently completed tasks updated today')
+            lines.extend(f"#{t['id']} {t['title']}" for t in tasks if t['status']=='done' and
+                         datetime.fromisoformat(t['updated_at']).astimezone(n.TZ).date().isoformat()==day)
+        for t in active[:15]:
+            lines.append(f"#{t['id']} {t['title']} · {t['project_name']} · {t['assignee_name']} · {t['status']} · due {t['due_date']} "+t['blocker'])
+            lines.extend('Waiting for '+p['title'] for p in t['needs'] if not p['done'])
+        if 'subtask' in q and active and cfg['level']>=2:
+            lines.append('Suggested checklist for '+active[0]['title']+
+                '\n1. Confirm scope and acceptance criteria.\n2. Resolve open dependencies.\n3. Deliver and verify.\n4. Request review.')
+        if any(w in q for w in ('decision','approval','agenda','attention')):
+            lines.extend(f"Review #{r['id']} · {r['title']}" for r in rows if r['stage']=='pending')
+        if name in ('PULSE','NEXUS','NOVA'):
+            lines.extend(f"Follow up #{r['id']} · {r['title']}" for r in rows
+                         if r['kind']=='contact' and r['stage']!='lost' and r['day'] and r['day']<=day)
+    words={w.strip('?,.') for w in q.split() if len(w)>3}
+    articles=[r for r in rows if r['kind']=='article' and any(w in (r['title']+' '+r['body']).lower() for w in words)]
+    lines.extend(f"Article #{r['id']} · {r['title']}\n{r['body'][:500]}" for r in articles[:3])
+    if name=='ARCHIVE' and not articles:
+        lines.append('No matching articles. Try a keyword from the title.')
+    memory=[r['body'] for r in notes if r['kind']=='memory']
+    if memory:
+        lines.append('Saved preferences · '+' · '.join(memory[:4]))
+    context='\n'.join(lines)[:8000]
+    answer=None
+    engine='Local rules'
+    if use_model:
+        past='\n'.join(r['body'][:350] for r in notes if r['kind']=='chat')
+        answer=infer(b.question,'Previous exchanges\n'+past+'\nCurrent evidence\n'+context,cfg['focus'])
+        engine=provider()+' · verify before acting' if answer else 'Model unavailable · local rules'
+    elif cfg['level']>=2 and not b.rules and provider()!='Local rules':
+        engine='Model budget exhausted · local rules'
+    answer=answer or context
+    with n.db() as c:
+        c.execute("INSERT INTO agent_notes(owner,agent,kind,body,created) VALUES(?,?,'chat',?,?)",
+                  (u['id'],name,b.question+'\n'+engine+'\n'+answer,n.now()))
+        c.execute("""DELETE FROM agent_notes WHERE owner=? AND kind='chat' AND id NOT IN
+            (SELECT id FROM agent_notes WHERE owner=? AND kind='chat' ORDER BY id DESC LIMIT 40)""",(u['id'],u['id']))
+    return dict(engine=engine,answer=answer)
