@@ -120,3 +120,31 @@ class Workforce(unittest.TestCase):
         self.act(client,'forget',id=note)
         agents.cycle(nova)
         self.assertFalse(self.dashboard(client)['runs'])
+
+    def test_model_budget_and_scope(self):
+        self.task(self.project(),self.head_id,'Restricted build')
+        self.act(self.client,'limit',id=1)
+        with patch.dict(os.environ,{'NOVA_LOCAL_MODEL':'test'}),patch('agents.urllib.request.urlopen') as send:
+            send.return_value=io.BytesIO(b'{"choices":[{"message":{"content":"Test plan"}}]}')
+            for expected in ('Test plan','NEXUS'):
+                result=self.other.post('/api/assistant',json={'question':'Plan'}).json()
+                self.assertIn(expected,result['answer'])
+            self.assertEqual(send.call_count,1)
+            self.assertNotIn(b'Restricted build',send.call_args.args[0].data)
+            self.assertNotIn('Authorization',send.call_args.args[0].headers)
+        self.assertEqual(self.dashboard(self.client)['used'],1)
+
+    def test_opt_in_executive_analysis(self):
+        self.record('article',body='Private handbook details')
+        self.task(self.project(),self.head_id,'Hidden title')
+        self.act(self.client,'limit',id=1)
+        with patch.dict(os.environ,{'NOVA_LOCAL_MODEL':'mock','NOVA_SCHEDULED_ANALYSIS':'true'}),patch('agents.urllib.request.urlopen') as send:
+            send.return_value=io.BytesIO(b'{"choices":[{"message":{"content":"Ranked risks"}}]}')
+            agents.cycle(nova,True)
+            self.assertEqual(send.call_count,1)
+            self.assertNotIn(b'Private handbook details',send.call_args.args[0].data)
+            self.assertNotIn(b'Hidden title',send.call_args.args[0].data)
+            self.assertIn('Ranked risks',self.dashboard(self.client)['runs'][0]['summary'])
+            self.assertNotIn('Ranked risks',str(self.dashboard(self.head)))
+            agents.cycle(nova,True)
+            self.assertEqual(send.call_count,1)
