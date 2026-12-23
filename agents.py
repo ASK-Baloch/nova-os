@@ -341,6 +341,85 @@ def workspace(c,n,u,extra):
                       scheduled_analysis=os.getenv('NOVA_SCHEDULED_ANALYSIS','').lower()=='true' and provider()!='Local rules')
     return result
 
+class Control(Payload):
+    action: Literal['pause','resume','configure','limit','run','support','send','reject','accept','resolve','remember','forget']
+    agent: str = Field(default='',max_length=20)
+    level: int = Field(default=3,ge=0,le=4)
+    times: str = Field(default=TIMES,max_length=144)
+    text: str = Field(default='',max_length=500)
+    destination: str = Field(default='',max_length=80)
+    id: int = Field(default=0,ge=0,le=2**53)
+
+def register(n):
+    @n.app.post('/api/agents')
+    def control(b:Control,request:Request):
+        u=n.user_for(request)
+        op=b.action
+        uid=u['id']
+        admin=u['role']=='admin'
+        if op in ('pause','resume','configure','limit','run'):
+            check(admin)
+        if op=='run':
+            count=cycle(n,True)
+            check(count,'Agents paused or disabled.',409)
+            with n.db() as c:
+                n.audit(c,uid,'agent_manual',f'{count} briefings')
+            return dict(count=count)
+        with n.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            cfg=registry(c)
+            if op in ('pause','resume'):
+                c.execute('UPDATE agent_policy SET paused=?',(op=='pause',))
+            elif op=='limit':
+                check(b.id<=1000,'Choose 0 to 1000 requests per day.',422)
+                c.execute('UPDATE agent_policy SET daily_limit=?',(b.id,))
+            elif op=='configure':
+                check(b.agent in ROLES and b.text,'Choose an agent and focus.',422)
+                slots=sorted(set(t.strip() for t in b.times.split(',')))
+                try:
+                    valid=all(datetime.strptime(t,'%H:%M').strftime('%H:%M')==t for t in slots)
+                except ValueError:
+                    valid=False
+                check(valid and len(slots)<=24,'Use up to 24 comma-separated HH:MM times.',422)
+                c.execute('UPDATE agent_config SET level=?,times=?,focus=? WHERE name=?',
+                          (b.level,','.join(slots),b.text,b.agent))
+            elif op=='forget':
+                check(c.execute('DELETE FROM agent_notes WHERE id=? AND owner=?',(b.id,uid)).rowcount)
+            elif op=='remember':
+                check(b.agent in permitted(u) and b.text)
+                check(c.execute("SELECT COUNT(*) FROM agent_notes WHERE owner=? AND kind='memory'",(uid,)).fetchone()[0]<20,
+                      'Remove an existing memory first.',409)
+                c.execute("INSERT INTO agent_notes(owner,agent,kind,body,created) VALUES(?,?,'memory',?,?)",
+                          (uid,b.agent,b.text,n.now()))
+            elif op=='support':
+                check(b.destination in n.DEPTS and b.text,'Choose a team and explain the request.',422)
+                check(not policy(c)['paused'] and cfg[TEAMS[u['dept']]]['level'] and cfg[TEAMS[b.destination]]['level'],
+                      'Agent unavailable.',409)
+                handoff(c,n,u['dept'],b.destination,None,None,uid,b.text,'proposed',secrets.token_hex(16))
+            else:
+                n.require_lead(u)
+                where,args=allowed_jobs(c,u)
+                job=c.execute(f'SELECT * FROM agent_jobs WHERE id=? AND ({where})',(b.id,*args)).fetchone()
+                check(job)
+                outbound=op in ('send','reject')
+                check(admin or u['dept']==job['origin' if outbound else 'destination'])
+                previous={'send':'proposed','reject':'proposed','accept':'sent','resolve':'accepted'}
+                check(job['state']==previous[op],'This request already changed.',409)
+                if op=='send':
+                    check(not policy(c)['paused'] and cfg[TEAMS[job['destination']]]['level'] and
+                          cfg[TEAMS[job['origin']]]['level'],'Agent unavailable.',409)
+                    if job['task']:
+                        valid=c.execute("""SELECT 1 FROM dependencies d JOIN tasks s ON s.id=d.task
+                            JOIN tasks t ON t.id=d.prerequisite JOIN users a ON a.id=s.assignee
+                            JOIN users z ON z.id=t.assignee WHERE d.task=? AND d.prerequisite=?
+                            AND a.dept=? AND z.dept=? AND s.status!='done' AND t.status!='done'""",
+                            (job['task'],job['prerequisite'],job['origin'],job['destination'])).fetchone()
+                        check(valid,'The dependency changed. Refresh after the next review.',409)
+                state={'send':'sent','reject':'rejected','accept':'accepted','resolve':'resolved'}[op]
+                c.execute('UPDATE agent_jobs SET state=?,updated=? WHERE id=?',(state,n.now(),b.id))
+            n.audit(c,uid,'agent_'+op,f'{b.agent} · {b.id}')
+        return {'ok':True}
+
 def provider():
     if os.getenv('NOVA_LOCAL_MODEL'):
         return 'Local model'

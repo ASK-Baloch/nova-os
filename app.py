@@ -195,6 +195,7 @@ async def security(request,call_next):
     return response
 app.mount('/static',StaticFiles(directory=BASE/'static'),name='static')
 suite.register(sys.modules[__name__])
+agents.register(sys.modules[__name__])
 @app.get('/')
 def index(): return FileResponse(BASE/'static'/'index.html')
 @app.get('/healthz')
