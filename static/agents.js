@@ -121,3 +121,21 @@ document.addEventListener('click',async ev=>{
   }catch(err){notify(err.message,true)}finally{button.disabled=false}
 });
 (async()=>{try{state.user=await api('me');await initialize()}catch(err){loginView()}})();
+// Refresh idle read-only views without replacing an active form or selected report.
+if(typeof window!=='undefined')window.setInterval(async()=>{
+  const before=state.d,page=state.page;
+  if(!state.user||!before||document.hidden||modal.open||!document.getElementById('page')||
+     !['overview','inbox','workforce'].includes(page))return;
+  const history=document.getElementById('agent-history');
+  if(history&&history.selectedIndex>0)return;
+  try{
+    const fresh=await api('dashboard');
+    if(state.d!==before||state.page!==page||!state.user||state.user.id!==fresh.user.id||modal.open||
+       document.activeElement?.matches("input,textarea,select")||!document.getElementById('page'))return;
+    if(JSON.stringify(fresh)!==JSON.stringify(before)){
+      state.d=fresh;
+      state.user=fresh.user;
+      render();
+    }
+  }catch{/* Keep the visible view intact during a temporary connection failure. */}
+},60000);
