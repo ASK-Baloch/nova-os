@@ -64,3 +64,33 @@ class Workforce(unittest.TestCase):
         self.act(self.client,'configure',422,agent='ATLAS',text='Review',times='25:61')
         self.act(self.client,'configure',agent='ATLAS',level=0,text='Review',times='09:00')
         self.assertEqual(self.act(self.client,'run')['count'],7)
+
+    def test_dependency_review_and_auto_dispatch(self):
+        a=self.task(self.project(),self.head_id,'Private build')
+        b=self.task(self.project('Commercial'),self.other_id,'Private customer')
+        self.change(self.client,'link',a,value=b)
+        agents.cycle(nova)
+        job=self.dashboard(self.head)['jobs'][0]
+        self.assertEqual(job['state'],'proposed')
+        self.assertIsNone(job['prerequisite'])
+        self.assertFalse(self.dashboard(self.other)['jobs'])
+        self.act(self.other,'send',403,id=job['id'])
+        self.act(self.head,'send',id=job['id'])
+        self.act(self.head,'send',409,id=job['id'])
+        received=self.dashboard(self.other)['jobs'][0]
+        self.assertIsNone(received['task'])
+        self.assertNotIn('Private build',str(received))
+        self.act(self.head,'accept',403,id=job['id'])
+        self.act(self.other,'accept',id=job['id'])
+        self.act(self.other,'resolve',id=job['id'])
+        self.act(self.client,'configure',agent='ATLAS',level=4,text='Priorities')
+        second=self.task(self.project(),self.head_id)
+        self.change(self.client,'link',second,value=b)
+        agents.cycle(nova)
+        agents.cycle(nova)
+        jobs=self.dashboard(self.other)['jobs']
+        self.assertEqual(len(jobs),2)
+        self.assertEqual(jobs[0]['state'],'sent')
+        self.other.patch(f'/api/tasks/{b}',json={'status':'done'})
+        agents.cycle(nova)
+        self.assertEqual(self.dashboard(self.other)['jobs'][0]['state'],'closed')
