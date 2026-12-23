@@ -150,8 +150,11 @@ def run_report(scope,slot):
 async def agent_loop():
     while True:
         try:
+            await asyncio.to_thread(agents.cycle,sys.modules[__name__])
+            with db() as c:
+                paused=agents.policy(c)['paused']
             n=local_now()
-            if n.weekday()<5:
+            if not paused and n.weekday()<5:
                 # Idempotent catch-up of the latest scheduled daily slot on each running workday.
                 hours=[h for h in (9,14,18) if n.hour>=h]
                 if hours:

@@ -183,6 +183,98 @@ def alerts(c,n,config,tasks,day):
                     mail(c,person['id'],'NOVA',day,f"Request #{job['id']} unchanged for over 24 hours.",
                          f"escalation:{day}:{person['id']}:{job['id']}")
 
+def cycle(n,manual=False):
+    """One atomic check. Unique local slots prevent repeat messages after restarts."""
+    moment=n.local_now()
+    day=moment.date().isoformat()
+    clock=moment.strftime('%H:%M')
+    with n.db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if policy(c)['paused']:
+            return 0
+        config=registry(c)
+        tasks=n.scope_tasks(c,'all')
+        coordinate(c,n,config,tasks)
+        alerts(c,n,config,tasks,day)
+        plans={}
+        for name in ROLES:
+            cfg=config[name]
+            if not cfg['level']:
+                continue
+            due=[t for t in cfg['times'].split(',') if t<=clock]
+            slots=[]
+            if manual:
+                slots=['Manual '+n.now()]
+            else:
+                if due and moment.weekday()<5:
+                    slots.append(day+' '+max(due))
+                if name=='NOVA' and clock>='18:30':
+                    if moment.weekday()==4:
+                        slots.append('Weekly '+day)
+                    if moment.day==calendar.monthrange(moment.year,moment.month)[1]:
+                        slots.append('Monthly '+day[:7])
+            fresh=[s for s in slots if not c.execute('SELECT 1 FROM agent_runs WHERE agent=? AND slot=?',(name,s)).fetchone()]
+            if fresh:
+                plans[name]=fresh
+        if not plans:
+            return 0
+        people=c.execute('SELECT id,dept,role FROM users WHERE active=1').fetchall()
+        rows=c.execute('SELECT * FROM records').fetchall()
+        departments={agent:dept for dept,agent in TEAMS.items() if agent!='NOVA'}
+        total=0
+        for name,slots in plans.items():
+            dept=departments.get(name)
+            team=[m for m in people if not dept or m['dept']==dept]
+            scoped=[t for t in tasks if not dept or t['department']==dept]
+            records=[r for r in rows if not dept or r['dept']==dept]
+            f=facts_for(c,scoped,records,team,day)
+            level=config[name]['level']
+            base=analyze(name,f,records,level)
+            if name=='ARCHIVE':
+                gaps=[d for d in n.DEPTS if not any(r['kind']=='article' and r['dept']==d for r in rows)]
+                if gaps:
+                    base+=' No articles in '+', '.join(gaps)+'.'
+            if name=='NOVA':
+                base+='\nOpen coordination requests · '+str(c.execute(
+                    "SELECT COUNT(*) FROM agent_jobs WHERE state IN ('sent','accepted','proposed')").fetchone()[0])
+                for agent in ROLES:
+                    if agent==name or not config[agent]['level']:
+                        continue
+                    last=c.execute('SELECT summary,created FROM agent_runs WHERE agent=? ORDER BY id DESC LIMIT 1',(agent,)).fetchone()
+                    if last:
+                        base+=f"\n{agent} · {last['created'][:16]} UTC · {last['summary'].splitlines()[0]}"
+            for slot in slots:
+                summary=base
+                if slot.startswith(('Weekly','Monthly')):
+                    prior=c.execute('SELECT facts FROM agent_runs WHERE agent=? AND slot LIKE ? ORDER BY id DESC LIMIT 1',
+                                    (name,slot.split()[0]+' %')).fetchone()
+                    if prior:
+                        before=json.loads(prior[0])
+                        summary+='\nChange since previous snapshot · '+', '.join(
+                            f'{k} {f[k]-before[k]:+d}' for k in ('open','done','overdue','blocked'))
+                    else:
+                        summary+='\nFirst snapshot for this reporting period.'
+                run=c.execute('INSERT INTO agent_runs(agent,slot,created,summary,facts) VALUES(?,?,?,?,?)',
+                              (name,slot,n.now(),summary,json.dumps(f))).lastrowid
+                total+=1
+                if level>=3:
+                    for m in team:
+                        uid=m['id']
+                        if (name=='NOVA' and m['role']=='admin') or (dept and m['role']=='head'):
+                            mail(c,uid,name,day,'New briefing · '+slot,f'run:{run}:{uid}')
+                        if name==TEAMS[m['dept']]:
+                            own=[t for t in scoped if t['assignee']==uid and t['status']!='done']
+                            mail(c,uid,name,day,f"Daily plan · {len(own)} open, {sum(t['due_date']<=day for t in own)} due or overdue.",f'plan:{day}:{uid}')
+                        if name=='AURA' and clock>='17:30' and not c.execute(
+                                'SELECT 1 FROM updates WHERE user_id=? AND local_date=?',(uid,day)).fetchone():
+                            mail(c,uid,name,day,'Please share your daily update.',f'update:{day}:{uid}')
+        n.audit(c,None,'agent_cycle',f'{total} rule briefings saved')
+        c.execute("DELETE FROM agent_mail WHERE day<?",((moment.date()-timedelta(days=30)).isoformat(),))
+    return total
+
+
+
+
 def provider():
     if os.getenv('NOVA_LOCAL_MODEL'):
         return 'Local model'
