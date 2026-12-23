@@ -13,12 +13,14 @@
 - [ ] Configurable approval matrix and project lifecycle
 - [ ] GitHub project/repository integration with least-privilege app credentials
 - [ ] Agent can propose project plans, issues and pull requests; human authorizes merge/deploy
-- [ ] OpenAI API integration using approved models, data policy, usage caps and secrets
+- [x] Optional read-only OpenAI adapter with daily usage cap
+- [ ] Approve model, data policy and secrets before enabling external calls
 - [ ] External notifications with consent and delivery logs
-- [ ] Scheduled weekly executive summaries
-- [ ] Account deactivation/reset workflows, MFA, rate-limiting, centralized logs
+- [x] Scheduled weekly executive summaries (rule-based snapshot and count changes)
+- [ ] MFA, rate-limiting, centralized logs
 ## Stage 3 — sustained operation
 - [ ] PostgreSQL migrations and backup automation for multi-worker scaling
 - [ ] CI/CD staging and production with protected branches and approval gates
 - [ ] Incident alerts, metrics and recovery plan
-- [ ] Client/quotation approval and cost estimation
+- [x] Client pipeline and internal quotation approval
+- [ ] Cost estimation
