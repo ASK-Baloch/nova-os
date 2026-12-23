@@ -106,13 +106,13 @@ def analyze(name,f,rows,level):
     lines=[f"{f['open']} open · {f['done']} complete · {f['overdue']} overdue · {f['blocked']} blocked · {f['waiting']} waiting.",
            f"{f['overloaded']} above capacity · {f['decisions']} pending decisions · {f['followups']} follow-ups due."]
     if name=='ATLAS':
-        lines.append(f"Engineering dependencies waiting ? {f['waiting']}")
+        lines.append(f"Engineering dependencies waiting · {f['waiting']}")
     if name=='PULSE':
-        lines.append(f"Unqualified leads ? {sum(r['kind']=='contact' and r['stage']=='lead' for r in rows)}")
+        lines.append(f"Unqualified leads · {sum(r['kind']=='contact' and r['stage']=='lead' for r in rows)}")
     if name=='NEXUS':
-        lines.append(f"Quotations awaiting review ? {sum(r['kind']=='quote' and r['stage']=='pending' for r in rows)}")
+        lines.append(f"Quotations awaiting review · {sum(r['kind']=='quote' and r['stage']=='pending' for r in rows)}")
     if name=='ORBIT':
-        lines.append(f"Department events ? {sum(r['kind']=='event' for r in rows)}")
+        lines.append(f"Department events · {sum(r['kind']=='event' for r in rows)}")
     if f['risk_ids']:
         lines.append('Review tasks '+', '.join('#'+str(i) for i in f['risk_ids']))
     if level>=2:
@@ -311,7 +311,7 @@ def workspace(c,n,u,extra):
         for entry in runs:
             advice=c.execute('SELECT provider,body FROM agent_advice WHERE run=?',(entry['id'],)).fetchone()
             if advice:
-                entry['summary']+='\n\n'+advice['provider']+' ? Advisory analysis\n'+advice['body']
+                entry['summary']+='\n\n'+advice['provider']+' · Advisory analysis\n'+advice['body']
     runs.sort(key=lambda r:(r['agent']=='NOVA',r['id']),reverse=True)
     where,args=allowed_jobs(c,u)
     jobs=[]
