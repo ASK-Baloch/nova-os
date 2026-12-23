@@ -24,3 +24,11 @@
 - [ ] Incident alerts, metrics and recovery plan
 - [x] Client pipeline and internal quotation approval
 - [ ] Cost estimation
+
+## Workforce phases 5?9 ? local implementation
+- [x] Registry, rule scheduler, control center and emergency pause
+- [x] Department specialists and personal assistants
+- [x] Scoped memory, reviewed support and dependency coordination
+- [x] Executive, weekly and month-end briefings with risk alerts
+- [x] Optional local and OpenAI inference, advisory report synthesis and shared usage limits
+- [ ] Approve provider and data policy before activating model access with company data
