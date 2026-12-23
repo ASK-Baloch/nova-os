@@ -308,6 +308,12 @@ def update_task(task_id:int,b:TaskUpdate,request:Request):
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
         row=select_task(c,u,task_id)
+        if b.status=='done' and c.execute(
+                "SELECT 1 FROM dependencies d JOIN tasks t ON t.id=d.prerequisite WHERE d.task=? AND t.status!='done'",(task_id,)).fetchone():
+            raise HTTPException(409,'Complete prerequisites first.')
+        if row['status']=='done' and b.status!='done' and c.execute(
+                "SELECT 1 FROM dependencies d JOIN tasks t ON t.id=d.task WHERE d.prerequisite=? AND t.status='done'",(task_id,)).fetchone():
+            raise HTTPException(409,'Reopen completed dependents first.')
         c.execute('UPDATE tasks SET status=?,blocker=?,updated_at=? WHERE id=?',(b.status,b.blocker if b.status=='blocked' else '',now(),row['id']));audit(c,u['id'],'task_updated',f'Task {task_id}: {row["status"]} → {b.status}')
     return {'ok':True}
 @app.post('/api/updates')
