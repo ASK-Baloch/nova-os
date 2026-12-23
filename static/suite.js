@@ -2,7 +2,7 @@
 const modules = [
   ['board','▥','Kanban'],['calendar','□','Calendar'],['inbox','◫','Notifications'],
   ['decisions','✓','Approvals'],['planning','▧','Workload'],['library','▤','Knowledge'],
-
+  ['sales','◎','CRM & quotes'],['finance','◈','Finance'],
 ];
 items.splice(3,0,...modules);
 for(const [id,,title] of modules) pages[id]=title;
@@ -94,7 +94,20 @@ function library(){
 document.addEventListener('input',ev=>{
   if(ev.target.id==='lookup')document.querySelectorAll('#page article').forEach(a=>a.hidden=!a.textContent.toLowerCase().includes(ev.target.value.toLowerCase()));
 });
-const suitePages={board,calendar,inbox,planning,decisions,library};
+function sales(){
+  return header('CRM & quotations','Convert a lead to a client before creating a quotation.',btn('New lead','contact')+btn('New quote','quote'))+
+    '<div class="sections">'+card('Pipeline',list(records('contact').map(r=>recordView(r,['lead','qualified'].includes(r.stage)?
+      (r.stage==='lead'?btn('Qualify','qualify',r.id):'')+btn('Convert to client','convert',r.id)+btn('Lost','lose',r.id):''))))+
+    card('Quotations',list(records('quote').map(r=>recordView(r))),jump('Review','decisions'))+'</div>';
+}
+function finance(){
+  const total=k=>records(k).reduce((s,r)=>s+r.cents,0);
+  const income=total('income'),expense=total('expense');
+  return header('Finance','All-time cash entries in PKR. Quotations are excluded.',btn('Record income','income')+btn('Record expense','expense'))+
+    `<section class="pulse"><strong>Income ${money(income)}</strong><strong>Expenses ${money(expense)}</strong><strong>Net ${money(income-expense)}</strong></section>`+
+    card('Ledger',list(records('income','expense').map(r=>recordView(r))));
+}
+const suitePages={board,calendar,inbox,planning,decisions,library,sales,finance};
 function createRecord(kind){
   const clients=records('contact').filter(r=>r.stage==='client');
   const cash=['income','expense','quote'].includes(kind);
