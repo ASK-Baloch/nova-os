@@ -100,3 +100,30 @@ def workspace(c,u,tasks,members,today):
         if r['kind']=='contact' and r['day'] and r['day']<=today and r['stage']!='lost':
             add(f"follow-{r['id']}",'Follow up · '+r['title'],'sales')
     return dict(records=rows,notices=notices,cloud=bool(os.getenv('NOVA_AI_MODEL') and os.getenv('OPENAI_API_KEY')))
+
+def register(n):
+    @n.app.post('/api/records',status_code=201)
+    def create(b: Record,request: Request):
+        u=n.user_for(request)
+        check(b.dept in n.DEPTS and (u['role']=='admin' or b.dept==u['dept']))
+        if b.kind!='request':
+            n.require_lead(u)
+        if b.kind in ('income','expense'):
+            check(u['role']=='admin')
+        check((b.kind in ('income','expense','quote'))==(b.cents>0),'Check amount.',422)
+        check((b.kind=='rule')==(b.trigger is not None),'Check trigger.',422)
+        check(b.day or b.kind not in ('event','income','expense','quote'),'Date required.',422)
+        check(b.kind!='article' or b.body,'Article content required.',422)
+        check(b.kind!='quote' or b.client,'Select a client.',422)
+        check(not b.client or b.kind in ('quote','income','expense'),'Unexpected client.',422)
+        stage=b.trigger or {'request':'pending','quote':'pending','contact':'lead'}.get(b.kind,'active')
+        with n.db() as c:
+            c.execute('BEGIN IMMEDIATE')
+            if b.client:
+                check(c.execute("SELECT 1 FROM records WHERE id=? AND kind='contact' AND dept=? AND stage='client'",
+                                (b.client,b.dept)).fetchone(),'Select a client in the same department.',422)
+            rid=c.execute("""INSERT INTO records(kind,dept,owner,title,body,day,cents,client,stage,created)
+                VALUES(?,?,?,?,?,?,?,?,?,?)""",(b.kind,b.dept,u['id'],b.title,b.body,
+                b.day.isoformat() if b.day else None,b.cents,b.client,stage,n.now())).lastrowid
+            n.audit(c,u['id'],b.kind+'_created',f'Record {rid}')
+            return {'id':rid}
